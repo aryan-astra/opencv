@@ -483,6 +483,36 @@ TEST(RGBD_Odometry_FastICP, algorithmic)
     test.run();
 }
 
+TEST(RGBD_Odometry_FastICP, frameMasks)
+{
+    OdometryTest test(OdometryType::DEPTH, OdometryAlgoType::FAST, 0.99, 0.87);
+    Mat image, depth;
+    ASSERT_NO_FATAL_FAILURE(test.readData(image, depth));
+    OdometrySettings settings;
+    settings.setCameraMatrix(test.getCameraMatrix());
+    Mat left = Mat::zeros(depth.size(), CV_8U);
+    Mat right = Mat::zeros(depth.size(), CV_8U);
+    left.colRange(0, depth.cols * 2 / 5).setTo(1);
+    right.colRange(depth.cols * 3 / 5, depth.cols).setTo(255);
+    for (OdometryType type : {OdometryType::DEPTH, OdometryType::RGB_DEPTH})
+    {
+        Odometry odometry(type, settings, OdometryAlgoType::FAST);
+        OdometryFrame a(depth, image, left), b(depth, image, right);
+        OdometryFrame full(depth, image), excluded(depth, image, Mat::zeros(depth.size(), CV_8U));
+        odometry.prepareFrame(a);
+        odometry.prepareFrame(b);
+        odometry.prepareFrame(full);
+        odometry.prepareFrame(excluded);
+
+        Mat Rt;
+        EXPECT_TRUE(odometry.compute(a, a, Rt));
+        EXPECT_TRUE(odometry.compute(b, b, Rt));
+        EXPECT_FALSE(odometry.compute(a, b, Rt));
+        EXPECT_FALSE(odometry.compute(excluded, full, Rt));
+        EXPECT_FALSE(odometry.compute(full, excluded, Rt));
+    }
+}
+
 
 TEST(RGBD_Odometry_Rgb, UMats)
 {

@@ -46,7 +46,7 @@ public:
      * @param image An BGR or grayscale image (or noArray() if it's not required for used ICP algorithm).
      * Should be CV_8UC3 or CV_8C4 if it's BGR image or CV_8UC1 if it's grayscale. If it's BGR then it's converted to grayscale
      * image automatically.
-     * @param mask A user-provided mask of valid pixels, should be CV_8UC1
+     * @param mask Optional CV_8UC1 mask. Nonzero pixels are eligible for matching.
      * @param normals A user-provided normals to the depth surface, should be CV_32FC4
      */
     CV_WRAP explicit OdometryFrame(InputArray depth = noArray(), InputArray image = noArray(), InputArray mask = noArray(), InputArray normals = noArray());

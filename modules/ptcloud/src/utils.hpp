@@ -312,6 +312,7 @@ public:
     UMat mask;
     UMat normals;
     std::vector< std::vector<UMat> > pyramids;
+    bool hasMaskedPixels = false;
 };
 
 } /* namespace cv */

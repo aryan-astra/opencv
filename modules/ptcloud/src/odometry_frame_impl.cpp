@@ -24,7 +24,10 @@ OdometryFrame::OdometryFrame(InputArray depth, InputArray image, InputArray mask
     }
     if (!mask.empty())
     {
-        mask.copyTo(this->impl->mask);
+        CV_Assert(mask.type() == CV_8UC1 || mask.type() == CV_8SC1 || mask.type() == CV_BoolC1);
+        // The mask pyramid expects valid pixels to have value 255.
+        cv::compare(mask, Scalar(0), this->impl->mask, CMP_NE);
+        this->impl->hasMaskedPixels = (size_t)countNonZero(this->impl->mask) != mask.total();
     }
     if (!normals.empty())
     {

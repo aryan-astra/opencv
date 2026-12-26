@@ -492,6 +492,23 @@ void prepareRGBDFrame(OdometryFrame& srcFrame, OdometryFrame& dstFrame, Ptr<Rgbd
     prepareICPFrame(srcFrame, dstFrame, normalsComputer, settings, algtype);
 }
 
+static UMat maskedCloud(const OdometryFrame& frame, int level)
+{
+    UMat cloud, mask;
+    frame.getPyramidAt(cloud, OdometryFramePyramidType::PYR_CLOUD, level);
+    if (!frame.impl->hasMaskedPixels)
+        return cloud;
+    frame.getPyramidAt(mask, OdometryFramePyramidType::PYR_MASK, level);
+
+    // Both FAST kernels reject NaN points, including interpolation neighbours.
+    // Keep the frame's cached cloud intact for subsequent computations.
+    UMat invalid, result;
+    cv::compare(mask, Scalar(0), invalid, CMP_EQ);
+    cloud.copyTo(result);
+    result.setTo(Scalar::all(std::numeric_limits<float>::quiet_NaN()), invalid);
+    return result;
+}
+
 bool RGBDICPOdometryImpl(OutputArray _Rt, const Mat& initRt,
                          const OdometryFrame& srcFrame,
                          const OdometryFrame& dstFrame,
@@ -517,6 +534,7 @@ bool RGBDICPOdometryImpl(OutputArray _Rt, const Mat& initRt,
     Mat currRt, ksi;
     Affine3f transform = Affine3f::Identity();
 
+    const bool fastICP = algtype == OdometryAlgoType::FAST && method != OdometryType::RGB;
     bool isOk = false;
     for(int level = (int)iterCounts.size() - 1; level >= 0; level--)
     {
@@ -532,6 +550,19 @@ bool RGBDICPOdometryImpl(OutputArray _Rt, const Mat& initRt,
             dstFrame.getPyramidAt(dstLevelImage, OdometryFramePyramidType::PYR_IMAGE, level);
         }
 
+        UMat srcPyrCloud, fastDstCloud;
+        if (fastICP)
+        {
+            srcPyrCloud = maskedCloud(srcFrame, level);
+            fastDstCloud = maskedCloud(dstFrame, level);
+        }
+        else
+            srcFrame.getPyramidAt(srcPyrCloud, OdometryFramePyramidType::PYR_CLOUD, level);
+
+        Mat pyramidMask;
+        if (!fastICP || method != OdometryType::DEPTH)
+            srcFrame.getPyramidAt(pyramidMask, OdometryFramePyramidType::PYR_MASK, level);
+
         const double fx = levelCameraMatrix(0, 0);
         const double fy = levelCameraMatrix(1, 1);
         const double determinantThreshold = 1e-6;
@@ -545,9 +576,6 @@ bool RGBDICPOdometryImpl(OutputArray _Rt, const Mat& initRt,
             Mat corresps_rgbd, corresps_icp, diffs_rgbd;
             Mat dummy;
             double sigma_rgbd = 0, dummyFloat = 0;
-
-            const Mat pyramidMask;
-            srcFrame.getPyramidAt(pyramidMask, OdometryFramePyramidType::PYR_MASK, level);
 
             if(method != OdometryType::DEPTH) // RGB(D)
             {
@@ -572,12 +600,8 @@ bool RGBDICPOdometryImpl(OutputArray _Rt, const Mat& initRt,
                 }
             }
 
-            if(corresps_rgbd.rows < minCorrespsCount && corresps_icp.rows < minCorrespsCount && algtype != OdometryAlgoType::FAST)
+            if(corresps_rgbd.rows < minCorrespsCount && corresps_icp.rows < minCorrespsCount && !fastICP)
                 break;
-
-            const UMat srcPyrCloud;
-            srcFrame.getPyramidAt(srcPyrCloud, OdometryFramePyramidType::PYR_CLOUD, level);
-
 
             Mat AtA(transformDim, transformDim, CV_64FC1, Scalar(0)), AtB(transformDim, 1, CV_64FC1, Scalar(0));
             if(corresps_rgbd.rows >= minCorrespsCount)
@@ -593,7 +617,7 @@ bool RGBDICPOdometryImpl(OutputArray _Rt, const Mat& initRt,
                 AtA += AtA_rgbd;
                 AtB += AtB_rgbd;
             }
-            if(corresps_icp.rows >= minCorrespsCount || algtype == OdometryAlgoType::FAST)
+            if(corresps_icp.rows >= minCorrespsCount || fastICP)
             {
                 if (algtype == OdometryAlgoType::COMMON)
                 {
@@ -605,13 +629,13 @@ bool RGBDICPOdometryImpl(OutputArray _Rt, const Mat& initRt,
                 }
                 else
                 {
-                    const UMat dstPyrCloud, dstPyrNormals, srcPyrNormals;
-                    dstFrame.getPyramidAt(dstPyrCloud, OdometryFramePyramidType::PYR_CLOUD, level);
+                    const UMat dstPyrNormals, srcPyrNormals;
                     dstFrame.getPyramidAt(dstPyrNormals, OdometryFramePyramidType::PYR_NORM, level);
                     srcFrame.getPyramidAt(srcPyrNormals, OdometryFramePyramidType::PYR_NORM, level);
                     cv::Matx66f A;
                     cv::Vec6f b;
-                    calcICPLsmMatricesFast(cameraMatrix, dstPyrCloud, dstPyrNormals, srcPyrCloud, srcPyrNormals, transform, level, maxDepthDiff, angleThreshold, A, b);
+                    calcICPLsmMatricesFast(cameraMatrix, fastDstCloud, dstPyrNormals, srcPyrCloud, srcPyrNormals,
+                                           transform, level, maxDepthDiff, angleThreshold, A, b);
                     AtA_icp = Mat(A);
                     AtB_icp = Mat(b);
                 }
